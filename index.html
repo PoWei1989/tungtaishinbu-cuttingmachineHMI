@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>YTS Intelligent Cutting System V9 (Production Grade)</title>
+<style>
+    /* --- 1. 工業級基礎設定 --- */
+    :root {
+        --bg-color: #121212;
+        --panel-bg: #1e1e1e;
+        --border-color: #333;
+        --accent-color: #00bcd4; /* 科技藍 */
+        --brand-color: #f39c12;  /* 永鈦鑫橘 */
+        --success-color: #2ecc71;
+        --danger-color: #e74c3c;
+        --text-main: #ecf0f1;
+        --text-dim: #95a5a6;
+    }
+
+    * { box-sizing: border-box; outline: none; -webkit-tap-highlight-color: transparent; }
+    
+    body {
+        background-color: var(--bg-color);
+        color: var(--text-main);
+        font-family: "Segoe UI", "Roboto", "Microsoft JhengHei", sans-serif;
+        margin: 0; padding: 0;
+        height: 100vh;
+        display: flex; justify-content: center; align-items: center;
+        overflow: hidden;
+        user-select: none;
+    }
+
+    /* 主機殼 (1024x600) */
+    .hmi-frame {
+        width: 1024px; height: 600px;
+        background: linear-gradient(135deg, #252525 0%, #1a1a1a 100%);
+        border: 1px solid #444;
+        box-shadow: 0 0 50px rgba(0,0,0,0.8);
+        display: grid;
+        grid-template-rows: 70px 1fr 80px; /* Header / Main / Footer */
+    }
+
+    /* --- 2. 頂部儀表板 (Header) --- */
+    .header {
+        background: #1a1a1a;
+        border-bottom: 2px solid var(--border-color);
+        display: flex; align-items: center; padding: 0 20px; gap: 20px;
+        box-shadow: 0 4px 6px rgba(0,0,0,0.2);
+        z-index: 10;
+    }
+
+    /* 品牌與狀態 */
+    .brand-area { display: flex; flex-direction: column; width: 140px; }
+    .brand-name { font-size: 20px; font-weight: 900; color: var(--brand-color); letter-spacing: 1px; }
+    .system-status { font-size: 11px; color: var(--success-color); display: flex; align-items: center; gap: 5px; margin-top: 3px;}
+    .status-dot { width: 8px; height: 8px; background: var(--success-color); border-radius: 50%; box-shadow: 0 0 5px var(--success-color); }
+    .status-dot.error { background: var(--danger-color); box-shadow: 0 0 5px var(--danger-color); }
+
+    /* 全局參數模組 (Glassmorphism style) */
+    .global-param-group {
+        display: flex; gap: 15px; flex: 1; justify-content: center;
+    }
+
+    .param-card {
+        background: #252525;
+        border: 1px solid #3a3a3a;
+        border-radius: 6px;
+        padding: 5px 12px;
+        width: 220px;
+        position: relative;
+        box-shadow: inset 0 1px 0 rgba(255,255,255,0.05);
+    }
+    .param-card.alert { border-color: var(--danger-color); background: #2c0b0b; }
+
+    .card-row { display: flex; justify-content: space-between; align-items: center; height: 32px; }
+    .card-label { font-size: 13px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.5px; }
+    
+    /* 數值顯示 (LED 風格) */
+    .card-value {
+        font-family: "Consolas", "Monaco", monospace;
+        font-size: 24px; font-weight: bold; color: var(--accent-color);
+        background: transparent; border: none; text-align: right; width: 100px;
+    }
+    .card-value:focus { color: #fff; text-shadow: 0 0 5px #fff; }
+    .card-value.negative-err { color: var(--danger-color); }
+
+    /* 精緻進度條 */
+    .progress-track {
+        height: 6px; background: #111; border-radius: 3px; margin-top: 4px;
+        position: relative; overflow: hidden; border: 1px solid #333;
+    }
+    .progress-bar {
+        height: 100%; width: 50%; background: linear-gradient(90deg, #27ae60, #2ecc71);
+        border-radius: 3px; transition: width 0.3s ease;
+    }
+    .progress-bar.warning { background: linear-gradient(90deg, #c0392b, #e74c3c); }
+    
+    .remain-info {
+        position: absolute; right: 0; bottom: -16px; 
+        font-size: 10px; color: #777; font-family: monospace;
+    }
+    .remain-info.active { color: var(--success-color); }
+    .remain-info.alert { color: var(--danger-color); font-weight: bold; }
+
+    /* 鋸片設定 (獨立顯眼) */
+    .kerf-card {
+        width: 100px; border-left: 2px solid var(--brand-color);
+        display: flex; flex-direction: column; justify-content: center; align-items: center;
+        background: #252525; border-radius: 4px;
+    }
+    .kerf-inp { color: var(--brand-color); font-size: 22px; width: 100%; text-align: center; background:transparent; border:none; font-weight:bold;}
+
+    /* 時間顯示 */
+    .clock-area { font-family: monospace; font-size: 14px; color: #666; text-align: right; line-height: 1.2; width: 80px;}
+
+
+    /* --- 3. 主要操作區 (Main) --- */
+    .main-area {
+        display: grid;
+        grid-template-columns: 140px 1fr;
+        padding: 15px;
+        gap: 15px;
+    }
+
+    /* 軸向標題 */
+    .axis-header {
+        color: var(--brand-color); font-weight: bold; font-size: 14px; 
+        border-bottom: 2px solid var(--brand-color); margin-bottom: 10px; padding-bottom: 5px;
+        display: flex; justify-content: space-between;
+    }
+
+    /* 左側 Y 軸面板 */
+    .y-control-panel {
+        background: #1e1e1e; border: 1px solid #333; border-radius: 8px;
+        padding: 15px 10px;
+        display: flex; flex-direction: column; gap: 12px;
+        box-shadow: inset 0 0 20px #111;
+    }
+
+    /* 輸入格設計 (Input Cell) */
+    .input-cell {
+        position: relative;
+        background: #000;
+        border: 1px solid #444;
+        border-radius: 4px;
+        height: 48px;
+        display: flex; align-items: center;
+        transition: border-color 0.2s;
+    }
+    .input-cell:focus-within { border-color: var(--accent-color); box-shadow: 0 0 8px rgba(0, 188, 212, 0.3); }
+    .input-cell.invalid { border-color: var(--danger-color); background: #2a0a0a; }
+
+    .cell-tag {
+        position: absolute; left: 5px; top: 2px;
+        font-size: 10px; color: #555; font-weight: bold;
+    }
+    .cell-val {
+        width: 100%; height: 100%;
+        background: transparent; border: none;
+        color: #fff; font-size: 20px; font-weight: bold;
+        text-align: center; padding-top: 10px; /* 讓字往下移一點避開 tag */
+    }
+
+    /* 右側 視覺與 X 軸 */
+    .visual-wrapper {
+        display: grid; grid-template-rows: 80px 1fr; gap: 10px;
+    }
+
+    .x-control-panel {
+        background: #1e1e1e; border: 1px solid #333; border-radius: 8px;
+        padding: 0 15px;
+        display: flex; align-items: center; gap: 10px;
+        box-shadow: inset 0 0 20px #111;
+        overflow-x: auto;
+    }
+    /* 隱藏 X 軸捲軸但保留功能 */
+    .x-control-panel::-webkit-scrollbar { height: 4px; }
+    .x-control-panel::-webkit-scrollbar-thumb { background: #444; }
+
+    /* 模擬板材視窗 */
+    .plate-viewport {
+        background-color: #3e2723; /* 深褐色石材底 */
+        background-image: radial-gradient(#4e342e 1px, transparent 1px);
+        background-size: 20px 20px;
+        border: 4px solid #5d4037;
+        border-radius: 4px;
+        position: relative;
+        overflow: hidden;
+        box-shadow: inset 0 0 50px rgba(0,0,0,0.7);
+    }
+
+    /* 刀頭與軌跡 */
+    #blade {
+        width: 24px; height: 24px;
+        background: radial-gradient(circle, #ff3d00 30%, rgba(255, 61, 0, 0) 70%);
+        border: 2px solid #fff; border-radius: 50%;
+        position: absolute; top: -50px; left: -50px;
+        z-index: 100;
+        box-shadow: 0 0 15px #ff3d00;
+        transition-timing-function: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+    }
+    .cut-trace {
+        position: absolute;
+        background: rgba(255, 255, 255, 0.8);
+        box-shadow: 0 0 5px rgba(255,255,255,0.5);
+        z-index: 50;
+    }
+
+    /* 懸浮警告 (Toast) */
+    .toast-msg {
+        position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%);
+        background: rgba(30, 30, 30, 0.95);
+        color: var(--danger-color);
+        padding: 12px 30px; border-radius: 50px;
+        border: 2px solid var(--danger-color);
+        font-size: 18px; font-weight: bold;
+        display: none; box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        z-index: 200; animation: popUp 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+    }
+    @keyframes popUp { from{transform:translate(-50%, 20px); opacity:0} to{transform:translate(-50%,0); opacity:1} }
+
+
+    /* --- 4. 底部按鈕區 (Footer) --- */
+    .footer {
+        background: #1a1a1a; border-top: 1px solid #333;
+        display: flex; align-items: center; padding: 0 20px; gap: 15px;
+    }
+
+    .btn {
+        height: 55px; border: none; border-radius: 6px;
+        font-size: 18px; font-weight: bold; color: white;
+        text-transform: uppercase; letter-spacing: 1px;
+        cursor: pointer; position: relative; overflow: hidden;
+        box-shadow: 0 4px 0 rgba(0,0,0,0.3);
+        transition: all 0.1s;
+        display: flex; align-items: center; justify-content: center; gap: 10px;
+    }
+    .btn:active { transform: translateY(3px); box-shadow: 0 1px 0 rgba(0,0,0,0.3); }
+    .btn:disabled { filter: grayscale(100%); opacity: 0.4; cursor: not-allowed; transform: none; box-shadow: none; }
+    
+    /* 按鈕樣式 */
+    .btn-func { flex: 1; background: linear-gradient(to bottom, #4a4a4a, #333); border: 1px solid #555; }
+    .btn-sim { flex: 1.5; background: linear-gradient(to bottom, #f39c12, #d35400); text-shadow: 0 1px 2px rgba(0,0,0,0.3); }
+    .btn-run { flex: 2; background: linear-gradient(to bottom, #e74c3c, #c0392b); font-size: 22px; text-shadow: 0 1px 2px rgba(0,0,0,0.3); }
+    
+    /* 按鈕圖示 (CSS 模擬) */
+    .icon-play::before { content: "▶"; font-size: 14px; }
+    .icon-reset::before { content: "↺"; font-size: 18px; }
+    .icon-eye::before { content: "👁"; font-size: 18px; }
+    .icon-save::before { content: "💾"; font-size: 16px; }
+
+</style>
+</head>
+<body>
+
+<div class="hmi-frame">
+    
+    <div class="header">
+        <div class="brand-area">
+            <div class="brand-name">YUNG TAI SHIN</div>
+            <div class="system-status">
+                <div class="status-dot" id="sys-dot"></div>
+                <span id="sys-text">SYSTEM READY</span>
+            </div>
+        </div>
+
+        <div class="global-param-group">
+            <div class="param-card" id="card-L">
+                <div class="card-row">
+                    <span class="card-label">Length (X)</span>
+                    <input type="number" id="mat-L" class="card-value" value="3000" min="0" oninput="updateSystem()">
+                </div>
+                <div class="progress-track"><div id="bar-L" class="progress-bar"></div></div>
+                <div id="info-L" class="remain-info active">REM: 3000.0</div>
+            </div>
+
+            <div class="param-card" id="card-W">
+                <div class="card-row">
+                    <span class="card-label">Width (Y)</span>
+                    <input type="number" id="mat-W" class="card-value" value="1800" min="0" oninput="updateSystem()">
+                </div>
+                <div class="progress-track"><div id="bar-W" class="progress-bar"></div></div>
+                <div id="info-W" class="remain-info active">REM: 1800.0</div>
+            </div>
+            
+            <div class="kerf-card">
+                <span class="card-label" style="font-size:10px; margin-top:5px;">KERF</span>
+                <input type="number" id="kerf" class="kerf-inp" value="5.0" min="0" step="0.1" oninput="updateSystem()">
+                <span class="card-label" style="font-size:10px; margin-bottom:5px;">mm</span>
+            </div>
+        </div>
+
+        <div class="clock-area">
+            <div id="clk-time">09:56</div>
+            <div id="clk-date" style="font-size:10px; color:#444;">2025-12-02</div>
+        </div>
+    </div>
+
+    <div class="main-area">
+        
+        <div class="y-control-panel">
+            <div class="axis-header">
+                <span>Y-AXIS (CROSS)</span>
+                <span>6 CUTS</span>
+            </div>
+            <div class="input-cell"><span class="cell-tag">Y1</span><input type="number" class="cell-val y-cut" oninput="updateSystem()"></div>
+            <div class="input-cell"><span class="cell-tag">Y2</span><input type="number" class="cell-val y-cut" oninput="updateSystem()"></div>
+            <div class="input-cell"><span class="cell-tag">Y3</span><input type="number" class="cell-val y-cut" oninput="updateSystem()"></div>
+            <div class="input-cell"><span class="cell-tag">Y4</span><input type="number" class="cell-val y-cut" oninput="updateSystem()"></div>
+            <div class="input-cell"><span class="cell-tag">Y5</span><input type="number" class="cell-val y-cut" oninput="updateSystem()"></div>
+            <div class="input-cell"><span class="cell-tag">Y6</span><input type="number" class="cell-val y-cut" oninput="updateSystem()"></div>
+        </div>
+
+        <div class="visual-wrapper">
+            <div class="x-control-panel">
+                <div class="axis-header" style="border:none; margin:0; width:100px; text-align:center; line-height:1.2;">
+                    X-AXIS<br><span style="font-size:10px; color:#777;">LONGITUDINAL</span>
+                </div>
+                <div class="input-cell" style="width:80px;"><span class="cell-tag">X1</span><input type="number" class="cell-val x-cut" oninput="updateSystem()"></div>
+                <div class="input-cell" style="width:80px;"><span class="cell-tag">X2</span><input type="number" class="cell-val x-cut" oninput="updateSystem()"></div>
+                <div class="input-cell" style="width:80px;"><span class="cell-tag">X3</span><input type="number" class="cell-val x-cut" oninput="updateSystem()"></div>
+                <div class="input-cell" style="width:80px;"><span class="cell-tag">X4</span><input type="number" class="cell-val x-cut" oninput="updateSystem()"></div>
+                <div class="input-cell" style="width:80px;"><span class="cell-tag">X5</span><input type="number" class="cell-val x-cut" oninput="updateSystem()"></div>
+                <div class="input-cell" style="width:80px;"><span class="cell-tag">X6</span><input type="number" class="cell-val x-cut" oninput="updateSystem()"></div>
+                <div class="input-cell" style="width:80px;"><span class="cell-tag">X7</span><input type="number" class="cell-val x-cut" oninput="updateSystem()"></div>
+                <div class="input-cell" style="width:80px;"><span class="cell-tag">X8</span><input type="number" class="cell-val x-cut" oninput="updateSystem()"></div>
+            </div>
+
+            <div class="plate-viewport" id="plate">
+                <div id="blade"></div>
+                <div class="toast-msg" id="toast">⚠️ SYSTEM ALERT</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="footer">
+        <button class="btn btn-func icon-save">RECIPE</button>
+        <button class="btn btn-func icon-reset" onclick="resetAll()">RESET</button>
+        <button class="btn btn-sim icon-eye" id="btn-sim" onclick="runSimulation()">SIMULATION</button>
+        <button class="btn btn-run icon-play" id="btn-run">AUTO START</button>
+    </div>
+
+</div>
+
+<script>
+    window.onload = function() {
+        updateSystem();
+        setInterval(updateClock, 1000);
+    };
+
+    function updateClock() {
+        const now = new Date();
+        document.getElementById('clk-time').innerText = now.toTimeString().substr(0,5);
+        document.getElementById('clk-date').innerText = now.toISOString().split('T')[0];
+    }
+
+    function updateSystem() {
+        // 1. Get Values
+        const mL = getVal('mat-L');
+        const mW = getVal('mat-W');
+        const k = getVal('kerf');
+        
+        let hasError = false;
+        let negError = false;
+
+        // 2. Check Negatives
+        ['mat-L','mat-W','kerf'].forEach(id => {
+            if(getVal(id) < 0) {
+                document.getElementById(id).classList.add('negative-err');
+                negError = true;
+            } else {
+                document.getElementById(id).classList.remove('negative-err');
+            }
+        });
+
+        // 3. Calc X
+        let sX = 0;
+        document.querySelectorAll('.x-cut').forEach(el => {
+            el.parentElement.classList.remove('invalid');
+            let v = parseFloat(el.value);
+            if(!isNaN(v)) {
+                if(v < 0) { negError = true; el.parentElement.classList.add('invalid'); }
+                else if(v > 0) sX += (v + k);
+            }
+        });
+
+        // 4. Calc Y
+        let sY = 0;
+        document.querySelectorAll('.y-cut').forEach(el => {
+            el.parentElement.classList.remove('invalid');
+            let v = parseFloat(el.value);
+            if(!isNaN(v)) {
+                if(v < 0) { negError = true; el.parentElement.classList.add('invalid'); }
+                else if(v > 0) sY += (v + k);
+            }
+        });
+
+        // 5. Update Gauges
+        updateGauge('bar-L', 'info-L', 'card-L', sX, mL);
+        updateGauge('bar-W', 'info-W', 'card-W', sY, mW);
+
+        // 6. Overload Check
+        const overL = sX > mL;
+        const overW = sY > mW;
+
+        if(overL) document.querySelectorAll('.x-cut').forEach(e => { if(e.value>0) e.parentElement.classList.add('invalid'); });
+        if(overW) document.querySelectorAll('.y-cut').forEach(e => { if(e.value>0) e.parentElement.classList.add('invalid'); });
+
+        // 7. System Status Update
+        const toast = document.getElementById('toast');
+        const dot = document.getElementById('sys-dot');
+        const txt = document.getElementById('sys-text');
+        const btnSim = document.getElementById('btn-sim');
+        const btnRun = document.getElementById('btn-run');
+
+        if(negError) {
+            setErrorState("⛔ INPUT ERROR: NEGATIVE VALUE");
+        } else if (overL || overW) {
+            setErrorState("⚠️ SIZE LIMIT EXCEEDED");
+        } else {
+            // Normal State
+            toast.style.display = 'none';
+            dot.className = 'status-dot';
+            txt.innerText = "SYSTEM READY";
+            txt.style.color = "#2ecc71";
+            btnSim.disabled = false;
+            btnRun.disabled = false;
+        }
+
+        function setErrorState(msg) {
+            toast.style.display = 'block';
+            toast.innerText = msg;
+            dot.className = 'status-dot error';
+            txt.innerText = "HALTED";
+            txt.style.color = "#e74c3c";
+            btnSim.disabled = true;
+            btnRun.disabled = true;
+        }
+    }
+
+    function updateGauge(barId, infoId, cardId, current, max) {
+        const bar = document.getElementById(barId);
+        const info = document.getElementById(infoId);
+        const card = document.getElementById(cardId);
+        
+        let remain = Math.round((max - current) * 100) / 100;
+        
+        if (max <= 0) { bar.style.width = '0%'; return; }
+
+        let p = (current / max) * 100;
+        if (p > 100) p = 100;
+
+        bar.style.width = p + '%';
+        
+        if (current > max) {
+            bar.className = 'progress-bar warning';
+            info.className = 'remain-info alert';
+            info.innerText = "OVER: " + remain;
+            card.classList.add('alert');
+        } else {
+            bar.className = 'progress-bar';
+            info.className = 'remain-info active';
+            info.innerText = "REM: " + remain;
+            card.classList.remove('alert');
+        }
+    }
+
+    function getVal(id) {
+        return parseFloat(document.getElementById(id).value) || 0;
+    }
+
+    function resetAll() {
+        document.querySelectorAll('.cell-val').forEach(e => e.value = '');
+        document.querySelectorAll('.cut-trace').forEach(e => e.remove());
+        updateSystem();
+    }
+
+    async function runSimulation() {
+        const mL = getVal('mat-L') || 3000;
+        const mW = getVal('mat-W') || 1800;
+        const k = getVal('kerf') || 5;
+        const plate = document.getElementById('plate');
+        const blade = document.getElementById('blade');
+        const pW = plate.clientWidth;
+        const pH = plate.clientHeight;
+
+        // Clear Old Traces
+        document.querySelectorAll('.cut-trace').forEach(e => e.remove());
+
+        // Lock Buttons
+        document.querySelectorAll('.btn').forEach(b => b.disabled = true);
+
+        // X Cuts (Vertical Lines)
+        let cL = 0;
+        const xInputs = document.querySelectorAll('.x-cut');
+        for (let el of xInputs) {
+            let v = parseFloat(el.value);
+            if (!isNaN(v) && v > 0) {
+                cL += v;
+                let px = (cL / mL) * pW;
+                if (px > pW) px = pW;
+
+                // Move & Cut
+                await moveBlade(px, -30, 0.4);
+                await moveBlade(px, pH, 0.8, 'linear');
+                
+                addTrace(px, 0, Math.max(2, (k/mL)*pW), pH);
+                
+                await wait(200);
+                cL += k;
+            }
+        }
+
+        // Y Cuts (Horizontal Lines)
+        let cW = 0;
+        const yInputs = document.querySelectorAll('.y-cut');
+        for (let el of yInputs) {
+            let v = parseFloat(el.value);
+            if (!isNaN(v) && v > 0) {
+                cW += v;
+                let py = (cW / mW) * pH;
+                if (py > pH) py = pH;
+
+                // Move & Cut
+                await moveBlade(-30, py, 0.4);
+                await moveBlade(pW, py, 0.8, 'linear');
+
+                addTrace(0, py, pW, Math.max(2, (k/mW)*pH));
+                
+                await wait(200);
+                cW += k;
+            }
+        }
+
+        // Home
+        await moveBlade(-50, -50, 0.5);
+        document.querySelectorAll('.btn').forEach(b => b.disabled = false); // Unlock
+        updateSystem(); // Re-check state
+    }
+
+    function moveBlade(l, t, time, ease = 'ease') {
+        const b = document.getElementById('blade');
+        b.style.transition = `all ${time}s ${ease}`;
+        b.style.left = l + 'px';
+        b.style.top = t + 'px';
+        return new Promise(r => setTimeout(r, time * 1000));
+    }
+
+    function addTrace(l, t, w, h) {
+        let d = document.createElement('div');
+        d.className = 'cut-trace';
+        d.style.left = l + 'px'; d.style.top = t + 'px';
+        d.style.width = w + 'px'; d.style.height = h + 'px';
+        document.getElementById('plate').appendChild(d);
+    }
+
+    function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
+</script>
+</body>
+</html>
